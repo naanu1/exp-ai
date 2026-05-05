@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(tasklist /FI \"PID eq 24316\")",
+      "Bash(tasklist /FI \"PID eq 13012\")",
+      "PowerShell(Get-Process -Id 24316, 13012 -ErrorAction SilentlyContinue)",
+      "Bash(curl -sv -X POST http://localhost:8000/upload -F \"file=@/dev/null;filename=test.bad\")",
+      "Bash(curl -v -X POST http://localhost:8000/upload -F \"file=@/dev/null;filename=test.csv\")",
+      "Bash(venv/Scripts/python.exe -c ' *)",
+      "Bash(venv/Scripts/pip.exe install *)",
+      "Bash(venv/Scripts/uvicorn.exe main:app --host 127.0.0.1 --port 8001)",
+      "Bash(curl -s http://127.0.0.1:8001/health)",
+      "PowerShell(Get-NetTCPConnection -LocalPort 8000 -ErrorAction SilentlyContinue)"
+    ]
+  }
+}
