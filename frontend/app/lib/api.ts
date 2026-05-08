@@ -105,3 +105,11 @@ export async function getRunResults(run_id: string) {
 export function exportUrl(session_id: string, format: "csv" | "xlsx" | "json") {
   return `${BASE}/session/${session_id}/export/${format}`;
 }
+
+export async function updateRow(session_id: string, row_idx: number, col: string, value: string) {
+  return apiFetch(`${BASE}/session/${session_id}/row/${row_idx}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ col, value }),
+  });
+}

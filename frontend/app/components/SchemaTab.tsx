@@ -10,11 +10,14 @@ interface SchemaTabProps {
 }
 
 const AI_OUTPUT_FIELDS = [
-  { name: "theme",              type: "categorical",       col: 1 },
-  { name: "sub_theme_1",        type: "categorical",       col: 2 },
-  { name: "sub_theme_2",        type: "categorical",       col: 1 },
-  { name: "sub_theme_3",        type: "categorical",       col: 2 },
-  { name: "sentiment",          type: "pos/neg/neu",       col: 1 },
+  { name: "brand",              type: "categorical",       col: 1 },
+  { name: "sub_brands",         type: "list",              col: 2 },
+  { name: "entities",           type: "list",              col: 1 },
+  { name: "theme",              type: "categorical",       col: 2 },
+  { name: "sub_theme_1",        type: "categorical",       col: 1 },
+  { name: "sub_theme_2",        type: "categorical",       col: 2 },
+  { name: "sub_theme_3",        type: "categorical",       col: 1 },
+  { name: "sentiment",          type: "pos/neg/neu",       col: 2 },
   { name: "sentiment_nuance",   type: "categorical",       col: 2 },
   { name: "emotion",            type: "categorical",       col: 1 },
   { name: "driver",             type: "text",              col: 2 },

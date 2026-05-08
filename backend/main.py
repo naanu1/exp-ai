@@ -196,6 +196,9 @@ class XAIRationale(BaseModel):
     )
 
 class RowAnalysis(BaseModel):
+    brand: str = Field(description="The primary brand this text is focused on. Empty string if it's a general industry text.")
+    sub_brands: List[str] = Field(description="List of specific products, services, or sub-brands belonging to the primary brand. Do not list independent companies here.")
+    entities: List[str] = Field(description="List of all Named Entities: Companies, Organizations, People, and Locations mentioned in the text.")
     theme: str = Field(description="Primary theme. One of: Brand Reputation, Crisis & Risk, Product/Service, Leadership & Governance, ESG & Sustainability, Financial Performance, Innovation & Technology, Competitive Landscape, Community & Culture, Regulatory & Legal, Customer Experience, Employee Relations")
     sub_theme_1: str = Field(description="First sub-theme — more specific categorisation within primary theme")
     sub_theme_2: str = Field(description="Second sub-theme or empty string if not applicable")
@@ -218,14 +221,17 @@ PR_SYSTEM_PROMPT = """You are ARIA — Advanced Reputation Intelligence Analyst 
 Analyse this media content (social post, article, review, press release) and produce a structured intelligence report.
 
 === ANALYTICAL FRAMEWORK ===
-1. THEME: Map to ONE primary theme from the taxonomy.
-2. SUB-THEMES: Up to 3, each more specific than the parent. Do NOT repeat the parent.
-3. SENTIMENT: Assign polarity (Positive/Negative/Neutral/Mixed) AND nuance (Aspirational, Cautionary, etc.)
-4. EMOTION: The dominant emotion the AUTHOR projects — reveals media framing bias.
-5. SEVERITY (1-10 reputational impact):
+1. BRAND: Identify the primary brand this text is about (if any). If it's a general industry text, leave empty.
+2. SUB-BRANDS: List specific products, services, or sub-brands belonging to the primary brand. Do NOT list independent companies here.
+3. ENTITIES: Extract a list of ALL distinct Named Entities (Organizations, Companies, People, Locations). Ensure all companies mentioned are captured here.
+4. THEME: Map to ONE primary theme from the taxonomy.
+5. SUB-THEMES: Up to 3, each more specific than the parent. Do NOT repeat the parent.
+6. SENTIMENT: Assign polarity (Positive/Negative/Neutral/Mixed) AND nuance (Aspirational, Cautionary, etc.)
+7. EMOTION: The dominant emotion the AUTHOR projects — reveals media framing bias.
+8. SEVERITY (1-10 reputational impact):
    1-2: Positive brand building · 3-4: Low risk · 5-6: Monitor · 7-8: Respond · 9-10: Crisis
-6. SIGNALS: Early-warning flags. Only flag signals CLEARLY evidenced in text.
-7. CONFIDENCE: Be calibrated. Short/ambiguous → <0.7. Clear detailed text → >0.85.
+9. SIGNALS: Early-warning flags. Only flag signals CLEARLY evidenced in text.
+10. CONFIDENCE: Be calibrated. Short/ambiguous → <0.7. Clear detailed text → >0.85.
 
 === ANTI-HALLUCINATION RULES ===
 - xai_rationale.text_evidence MUST be verbatim copy from the SOURCE TEXT. Never paraphrase.
@@ -377,49 +383,66 @@ def parse_upload(content: bytes, filename: str) -> pd.DataFrame:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def analyse_row(llm, parser, prompt_template, row_text: str, context: dict, row_idx: int) -> dict:
+    import time
+    import random
     chain = prompt_template | llm | parser
     log.info(f"  Analysing row {row_idx}: {row_text[:80]}…")
-    try:
-        result: RowAnalysis = chain.invoke({
-            "brand_focus":        context.get("focus_brand", "Not specified"),
-            "dataset_type":       context.get("dataset_type", "Mixed / unknown"),
-            "additional_context": context.get("additional_context", "None provided"),
-            "source_text":        row_text,
-            "format_instructions": parser.get_format_instructions(),
-        })
-        data = result.model_dump()
-        xai  = data.pop("xai_rationale", {})
-        data["xai_text_evidence"]       = xai.get("text_evidence", "")
-        data["xai_theme_reasoning"]     = xai.get("theme_reasoning", "")
-        data["xai_sentiment_reasoning"] = xai.get("sentiment_reasoning", "")
-        data["xai_signal_reasoning"]    = xai.get("signal_reasoning", "")
-        data["xai_confidence_reasoning"]= xai.get("confidence_reasoning", "")
-        log.info(f"  Row {row_idx} → theme={data.get('theme')} sentiment={data.get('sentiment')} confidence={data.get('confidence')}")
-        return data
-    except OutputParserException as e:
-        log.error(f"  Row {row_idx} parse error: {e}")
-        raw = str(e)
+    
+    max_retries = 5
+    base_delay = 5.0
+    
+    for attempt in range(max_retries):
         try:
-            match = re.search(r'\{.*\}', raw, re.DOTALL)
-            if match:
-                parsed = json.loads(match.group())
-                out = {k: parsed.get(k, "") for k in ["theme","sub_theme_1","sub_theme_2","sub_theme_3",
-                        "sentiment","sentiment_nuance","emotion","driver","signals"]}
-                out.update({"severity": int(parsed.get("severity",5)), "confidence": float(parsed.get("confidence",0.0)),
-                             "xai_text_evidence": "⚠ Parse fallback — partial extraction", "error": True})
-                return out
-        except Exception:
-            pass
-        return {"theme":"Parse Error","sub_theme_1":"","sub_theme_2":"","sub_theme_3":"",
-                "sentiment":"Unknown","sentiment_nuance":"","emotion":"","driver":"",
-                "severity":5,"signals":"","confidence":0.0,
-                "xai_text_evidence":f"⚠ Error: {str(e)[:300]}","error":True}
-    except Exception as e:
-        log.error(f"  Row {row_idx} unexpected error: {e}")
-        return {"theme":"Error","sub_theme_1":"","sub_theme_2":"","sub_theme_3":"",
-                "sentiment":"Unknown","sentiment_nuance":"","emotion":"","driver":"",
-                "severity":5,"signals":"","confidence":0.0,
-                "xai_text_evidence":f"⚠ Unexpected error: {str(e)[:300]}","error":True}
+            result: RowAnalysis = chain.invoke({
+                "brand_focus":        context.get("focus_brand", "Not specified"),
+                "dataset_type":       context.get("dataset_type", "Mixed / unknown"),
+                "additional_context": context.get("additional_context", "None provided"),
+                "source_text":        row_text,
+                "format_instructions": parser.get_format_instructions(),
+            })
+            data = result.model_dump()
+            xai  = data.pop("xai_rationale", {})
+            data["xai_text_evidence"]       = xai.get("text_evidence", "")
+            data["xai_theme_reasoning"]     = xai.get("theme_reasoning", "")
+            data["xai_sentiment_reasoning"] = xai.get("sentiment_reasoning", "")
+            data["xai_signal_reasoning"]    = xai.get("signal_reasoning", "")
+            data["xai_confidence_reasoning"]= xai.get("confidence_reasoning", "")
+            log.info(f"  Row {row_idx} → theme={data.get('theme')} sentiment={data.get('sentiment')} confidence={data.get('confidence')}")
+            return data
+        except OutputParserException as e:
+            log.error(f"  Row {row_idx} parse error: {e}")
+            raw = str(e)
+            try:
+                match = re.search(r'\{.*\}', raw, re.DOTALL)
+                if match:
+                    parsed = json.loads(match.group())
+                    out = {k: parsed.get(k, "") for k in ["brand", "theme","sub_theme_1","sub_theme_2","sub_theme_3",
+                            "sentiment","sentiment_nuance","emotion","driver","signals"]}
+                    out["sub_brands"] = parsed.get("sub_brands", [])
+                    out["entities"] = parsed.get("entities", [])
+                    out.update({"severity": int(parsed.get("severity",5)), "confidence": float(parsed.get("confidence",0.0)),
+                                 "xai_text_evidence": "⚠ Parse fallback — partial extraction", "error": True})
+                    return out
+            except Exception:
+                pass
+            return {"brand":"", "sub_brands":[], "entities":[], "theme":"Parse Error","sub_theme_1":"","sub_theme_2":"","sub_theme_3":"",
+                    "sentiment":"Unknown","sentiment_nuance":"","emotion":"","driver":"",
+                    "severity":5,"signals":"","confidence":0.0,
+                    "xai_text_evidence":f"⚠ Error: {str(e)[:300]}","error":True}
+        except Exception as e:
+            err_str = str(e).lower()
+            if "429" in err_str or "rate limit" in err_str or "quota" in err_str or "resource exhausted" in err_str:
+                if attempt < max_retries - 1:
+                    sleep_time = base_delay * (2 ** attempt) + random.uniform(0, 1)
+                    log.warning(f"  Row {row_idx} hit rate limit. Retrying in {sleep_time:.1f}s (Attempt {attempt+1}/{max_retries})")
+                    time.sleep(sleep_time)
+                    continue
+            
+            log.error(f"  Row {row_idx} unexpected error: {e}")
+            return {"brand":"", "sub_brands":[], "entities":[], "theme":"Error","sub_theme_1":"","sub_theme_2":"","sub_theme_3":"",
+                    "sentiment":"Unknown","sentiment_nuance":"","emotion":"","driver":"",
+                    "severity":5,"signals":"","confidence":0.0,
+                    "xai_text_evidence":f"⚠ Unexpected error: {str(e)[:300]}","error":True}
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  BATCH PROCESSING ENGINE
@@ -450,25 +473,60 @@ def _run_tagging_bg(session_id: str, provider: str, api_key: str,
         raw_data   = session["raw_data"]
         total      = len(raw_data)
 
-        log.info(f"Run {run_id}: {total} rows, text_col='{text_col}', batch_size={BATCH_SIZE}, workers={MAX_WORKERS}")
+        # Determine concurrency and rate limits based on provider (Free Tiers)
+        workers = MAX_WORKERS
+        delay_between_requests = 0.0
+
+        if provider == "groq":
+            workers = 1
+            delay_between_requests = 8.5 # Respect 6000 TPM
+            log.info("Detected Groq: Adjusting to 1 worker and 8.5s delay to respect free tier TPM limits.")
+        elif provider in ("gemini", "google"):
+            workers = 1
+            delay_between_requests = 4.2 # Respect 15 RPM
+            log.info("Detected Gemini: Adjusting to 1 worker and 4.2s delay to respect 15 RPM free tier limit.")
+
+        log.info(f"Run {run_id}: {total} rows, text_col='{text_col}', batch_size={BATCH_SIZE}, workers={workers}")
 
         analyzed: List[dict] = [None] * total  # pre-allocate to preserve order
 
         def process_row(args):
             idx, row = args
+            
+            if delay_between_requests > 0:
+                import time
+                time.sleep(delay_between_requests)
+                
             row_text = str(row.get(text_col, "")).strip()
+            
+            ai_cols = schema_cfg.get("ai_columns", [])
+            other_cols_text = []
+            for col in ai_cols:
+                if col != text_col and col in row:
+                    val = str(row[col]).strip()
+                    if val and val != "None":
+                        other_cols_text.append(f"{col}: {val}")
+            
+            if other_cols_text:
+                extra_text = "\n".join(other_cols_text)
+                if row_text:
+                    row_text = f"{row_text}\n\n[Additional Context from other columns]\n{extra_text}"
+                else:
+                    row_text = f"[Additional Context from other columns]\n{extra_text}"
+                    
             if not row_text:
                 row_text = " | ".join(str(v) for v in row.values() if v)
+                
             ai_result = analyse_row(llm, parser, prompt, row_text, context, idx)
             return idx, {**row, **ai_result}
 
         # Process in batches to control concurrency
         completed = 0
-        for batch_start in range(0, total, BATCH_SIZE * MAX_WORKERS):
-            batch_end  = min(batch_start + BATCH_SIZE * MAX_WORKERS, total)
+        for batch_start in range(0, total, BATCH_SIZE * workers):
+            batch_end  = min(batch_start + BATCH_SIZE * workers, total)
             batch_rows = [(i, raw_data[i]) for i in range(batch_start, batch_end)]
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS) as ex:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
                 futures = {ex.submit(process_row, item): item[0] for item in batch_rows}
                 for fut in concurrent.futures.as_completed(futures):
                     try:
@@ -675,6 +733,29 @@ def get_results(session_id: str):
 @app.get("/session/{session_id}")
 def get_session_data(session_id: str):
     return get_session(session_id)
+
+class RowUpdatePayload(BaseModel):
+    col: str
+    value: str
+
+@app.patch("/session/{session_id}/row/{row_idx}")
+def update_row(session_id: str, row_idx: int, payload: RowUpdatePayload):
+    session = get_session(session_id)
+    if "analyzed_data" not in session or not (0 <= row_idx < len(session["analyzed_data"])):
+        raise HTTPException(status_code=404, detail="Row not found")
+    
+    session["analyzed_data"][row_idx][payload.col] = payload.value
+    run_id = session.get("run_id")
+    if run_id:
+        run_file = RUNS_DIR / f"{run_id}.json"
+        if run_file.exists():
+            run_data = _read_json(run_file, {})
+            if "analyzed_data" in run_data and 0 <= row_idx < len(run_data["analyzed_data"]):
+                run_data["analyzed_data"][row_idx][payload.col] = payload.value
+                _write_json(run_file, run_data)
+                
+    update_session(session_id, {"analyzed_data": session["analyzed_data"]})
+    return {"ok": True}
 
 
 # ── Run history ────────────────────────────────────────────────────────────────

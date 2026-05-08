@@ -1,6 +1,5 @@
-"use client";
 import { useEffect, useState, useCallback } from "react";
-import { getStatus, getResults, exportUrl } from "../lib/api";
+import { getStatus, getResults, exportUrl, updateRow } from "../lib/api";
 
 interface WorkbenchTabProps {
   sessionId: string;
@@ -10,7 +9,7 @@ interface WorkbenchTabProps {
 
 // ── AI field registry ─────────────────────────────────────────────────────────
 const AI_KEYS = new Set([
-  "theme","sub_theme_1","sub_theme_2","sub_theme_3",
+  "brand", "sub_brands", "entities", "theme","sub_theme_1","sub_theme_2","sub_theme_3",
   "sentiment","sentiment_nuance","emotion","driver",
   "severity","signals","confidence",
   "xai_text_evidence","xai_theme_reasoning","xai_sentiment_reasoning",
@@ -26,42 +25,56 @@ const SENT_COLOR: Record<string, string> = {
 
 // ── Popup types ───────────────────────────────────────────────────────────────
 type PopupState =
-  | { type: "cell"; col: string; value: string }
+  | { type: "cell"; col: string; value: string; rowIdx: number }
   | { type: "xai";  row: Record<string, unknown> };
 
 // ── Unified popup modal ───────────────────────────────────────────────────────
-function Popup({ state, onClose }: { state: PopupState; onClose: () => void }) {
+function Popup({ state, sessionId, onClose, onSave }: { state: PopupState; sessionId: string; onClose: () => void; onSave: (col: string, val: string, idx: number) => void }) {
+  const [editVal, setEditVal] = useState(state.type === "cell" ? state.value : "");
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async () => {
+    if (state.type !== "cell") return;
+    setSaving(true);
+    try {
+      await updateRow(sessionId, state.rowIdx, state.col, editVal);
+      onSave(state.col, editVal, state.rowIdx);
+      onClose();
+    } catch (e) {
+      console.error(e);
+      alert("Failed to save");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 backdrop-blur-sm"
       onClick={onClose}
     >
-      {/* Backdrop */}
       <div className="absolute inset-0 bg-black/40" />
-
-      {/* Card */}
       <div
-        className="relative bg-white rounded-2xl shadow-2xl w-full max-w-xl flex flex-col"
+        className="relative bg-white/95 backdrop-blur-md rounded-2xl shadow-[0_20px_50px_rgba(8,_112,_184,_0.1)] w-full max-w-xl flex flex-col overflow-hidden border border-white/40 ring-1 ring-black/5"
         style={{ maxHeight: "80vh" }}
         onClick={e => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#E5E3DC] shrink-0">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-gray-100 shrink-0 bg-white/50">
           {state.type === "cell" ? (
-            <span className="text-[10px] font-bold text-[#7C3AED] uppercase tracking-widest bg-[#EDE9FE] px-2.5 py-1 rounded-full">
-              {state.col.replace(/_/g, " ")}
+            <span className="text-[11px] font-bold text-[#7C3AED] uppercase tracking-widest bg-purple-50 px-3 py-1.5 rounded-full border border-purple-100">
+              Edit: {state.col.replace(/_/g, " ")}
             </span>
           ) : (
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] font-bold text-[#7C3AED] uppercase tracking-widest bg-[#EDE9FE] px-2.5 py-1 rounded-full">
-                ✦ XAI Rationale
+            <div className="flex items-center gap-3">
+              <span className="text-[11px] font-bold text-white uppercase tracking-widest bg-gradient-to-r from-[#7C3AED] to-[#DB2777] px-3 py-1.5 rounded-full shadow-md">
+                ✦ Explainable AI Rationale
               </span>
-              <span className="text-[10px] text-[#9CA3AF]">Every decision grounded in source text</span>
+              <span className="text-[10px] text-gray-400 font-medium tracking-wide">100% Grounded</span>
             </div>
           )}
           <button
             onClick={onClose}
-            className="ml-3 shrink-0 w-7 h-7 flex items-center justify-center rounded-full hover:bg-[#F3F2EE] text-[#9CA3AF] hover:text-[#374151] transition-colors"
+            className="ml-3 shrink-0 w-8 h-8 flex items-center justify-center rounded-full hover:bg-gray-100 text-gray-400 hover:text-gray-700 transition-all"
           >
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12"/>
@@ -69,12 +82,22 @@ function Popup({ state, onClose }: { state: PopupState; onClose: () => void }) {
           </button>
         </div>
 
-        {/* Scrollable body */}
-        <div className="overflow-y-auto flex-1 px-5 py-4">
+        <div className="overflow-y-auto flex-1 px-6 py-5 scrollbar-thin scrollbar-thumb-gray-200">
           {state.type === "cell" ? (
-            <p className="text-[13px] text-[#374151] leading-relaxed whitespace-pre-wrap break-words">
-              {state.value || "—"}
-            </p>
+            <div className="flex flex-col gap-4">
+              <textarea 
+                value={editVal}
+                onChange={e => setEditVal(e.target.value)}
+                className="w-full h-32 p-4 text-[13px] text-gray-800 border border-gray-200 rounded-xl focus:ring-2 focus:ring-[#7C3AED]/20 focus:border-[#7C3AED] outline-none resize-none transition-all shadow-inner bg-gray-50/50"
+              />
+              <div className="flex justify-end gap-3 mt-1">
+                <button onClick={onClose} className="px-5 py-2 text-[12px] font-medium text-gray-500 hover:bg-gray-100 rounded-xl transition-colors">Cancel</button>
+                <button onClick={handleSave} disabled={saving} className="px-5 py-2 text-[12px] font-medium text-white bg-gradient-to-r from-[#7C3AED] to-[#6D28D9] hover:shadow-lg hover:shadow-purple-500/20 rounded-xl transition-all disabled:opacity-50 flex items-center gap-2">
+                  {saving && <svg className="w-3.5 h-3.5 animate-spin" viewBox="0 0 24 24" fill="none"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"/><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"/></svg>}
+                  {saving ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </div>
           ) : (
             <XAIContent row={state.row} />
           )}
@@ -87,30 +110,36 @@ function Popup({ state, onClose }: { state: PopupState; onClose: () => void }) {
 // ── XAI content (used inside popup) ──────────────────────────────────────────
 function XAIContent({ row }: { row: Record<string, unknown> }) {
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {Boolean(row.xai_text_evidence) && (
-        <div className="bg-[#F9F8FF] border border-[#DDD6FE] rounded-xl p-4">
-          <p className="text-[9px] font-bold text-[#7C3AED] uppercase tracking-wider mb-2">📎 Verbatim Text Evidence</p>
-          <blockquote className="text-[12px] text-[#374151] italic border-l-3 border-[#7C3AED] pl-3 leading-relaxed" style={{ borderLeftWidth: 3 }}>
+        <div className="bg-gradient-to-br from-[#F9F8FF] to-white border border-[#E9E4FF] rounded-xl p-5 shadow-sm relative overflow-hidden group">
+          <div className="absolute top-0 left-0 w-1 h-full bg-gradient-to-b from-[#7C3AED] to-[#DB2777]" />
+          <p className="text-[10px] font-bold text-transparent bg-clip-text bg-gradient-to-r from-[#7C3AED] to-[#DB2777] uppercase tracking-widest mb-3 flex items-center gap-1.5">
+            <svg className="w-3.5 h-3.5 text-[#7C3AED]" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+            Verbatim Evidence
+          </p>
+          <blockquote className="text-[13px] text-gray-700 italic leading-relaxed relative z-10 pl-2">
             &ldquo;{String(row.xai_text_evidence)}&rdquo;
           </blockquote>
         </div>
       )}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
       {([
-        ["xai_theme_reasoning",     "🏷",  "Theme Reasoning",      "#EDE9FE","#7C3AED"],
-        ["xai_sentiment_reasoning", "💬",  "Sentiment Reasoning",  "#DCFCE7","#15803D"],
-        ["xai_signal_reasoning",    "⚡",  "Signal Reasoning",     "#FEF3C7","#B45309"],
-        ["xai_confidence_reasoning","📊",  "Confidence Reasoning", "#F0F9FF","#0369A1"],
-      ] as [string, string, string, string, string][]).map(([key, icon, label, bg, color]) =>
+        ["xai_theme_reasoning",     "🏷",  "Theme",      "from-purple-50 to-white", "border-purple-100", "text-purple-700"],
+        ["xai_sentiment_reasoning", "💬",  "Sentiment",  "from-emerald-50 to-white", "border-emerald-100", "text-emerald-700"],
+        ["xai_signal_reasoning",    "⚡",  "Signals",     "from-amber-50 to-white", "border-amber-100", "text-amber-700"],
+        ["xai_confidence_reasoning","📊",  "Confidence", "from-sky-50 to-white", "border-sky-100", "text-sky-700"],
+      ] as [string, string, string, string, string, string][]).map(([key, icon, label, bg, border, color]) =>
         Boolean(row[key]) ? (
-          <div key={key} className="rounded-xl p-4" style={{ backgroundColor: bg }}>
-            <p className="text-[9px] font-bold uppercase tracking-wider mb-2" style={{ color }}>
-              {icon} {label}
+          <div key={key} className={`bg-gradient-to-br ${bg} border ${border} rounded-xl p-4 shadow-sm hover:shadow-md transition-shadow duration-300`}>
+            <p className={`text-[10px] font-bold uppercase tracking-widest mb-2 flex items-center gap-1.5 ${color}`}>
+              <span className="text-[14px]">{icon}</span> {label}
             </p>
-            <p className="text-[12px] text-[#374151] leading-relaxed">{String(row[key])}</p>
+            <p className="text-[12px] text-gray-600 leading-relaxed">{String(row[key])}</p>
           </div>
         ) : null
       )}
+      </div>
     </div>
   );
 }
@@ -190,16 +219,24 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
     ? Math.round(data.reduce((a, r) => a + (Number(r.confidence) || 0), 0) / total * 100)
     : 0;
 
-  const openCell = (col: string, value: unknown) =>
-    setPopup({ type: "cell", col, value: String(value ?? "") });
+  const openCell = (col: string, value: unknown, rowIdx: number) =>
+    setPopup({ type: "cell", col, value: String(value ?? ""), rowIdx });
   const openXAI = (row: Record<string, unknown>) =>
     setPopup({ type: "xai", row });
+
+  const handleSaveCell = (col: string, val: string, idx: number) => {
+    setData(prev => {
+      const copy = [...prev];
+      copy[idx] = { ...copy[idx], [col]: val };
+      return copy;
+    });
+  };
 
   return (
     <div className="flex flex-col h-full bg-[#FDFCF8]">
 
       {/* Popup */}
-      {popup && <Popup state={popup} onClose={() => setPopup(null)} />}
+      {popup && <Popup state={popup} sessionId={sessionId} onClose={() => setPopup(null)} onSave={handleSaveCell} />}
 
       {/* Stats header */}
       <div className="bg-white border-b border-[#E5E3DC] px-5 py-2 shrink-0">
@@ -320,6 +357,9 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
                   ))}
 
                   {/* AI columns — purple headers */}
+                  <th className="px-3 py-2 text-left text-[9px] font-semibold uppercase tracking-wider text-[#7C3AED] min-w-[100px]">Brand</th>
+                  <th className="px-3 py-2 text-left text-[9px] font-semibold uppercase tracking-wider text-[#7C3AED] min-w-[120px]">Sub-brands</th>
+                  <th className="px-3 py-2 text-left text-[9px] font-semibold uppercase tracking-wider text-[#7C3AED] min-w-[120px]">Entities</th>
                   <th className="px-3 py-2 text-left text-[9px] font-semibold uppercase tracking-wider text-[#7C3AED] min-w-[130px]">Theme</th>
                   <th className="px-3 py-2 text-left text-[9px] font-semibold uppercase tracking-wider text-[#7C3AED] min-w-[140px]">Sub-themes</th>
                   <th className="px-3 py-2 text-left text-[9px] font-semibold uppercase tracking-wider text-[#7C3AED] min-w-[100px]">Sentiment</th>
@@ -341,7 +381,7 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
 
                     {textCol && (
                       <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF] transition-colors group min-w-[180px]"
-                        onClick={() => openCell(textCol, row[textCol])}>
+                        onClick={() => openCell(textCol, row[textCol], i)}>
                         <p className="text-[11px] text-[#374151] truncate max-w-[200px] group-hover:text-[#7C3AED]">
                           {String(row[textCol] ?? "—")}
                         </p>
@@ -349,12 +389,12 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
                     )}
 
                     {sourceCol && (
-                      <Cell value={String(row[sourceCol] ?? "")} onClick={() => openCell(sourceCol, row[sourceCol])} />
+                      <Cell value={String(row[sourceCol] ?? "")} onClick={() => openCell(sourceCol, row[sourceCol], i)} />
                     )}
 
                     {dateCol && (
                       <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF] transition-colors group"
-                        onClick={() => openCell(dateCol, row[dateCol])}>
+                        onClick={() => openCell(dateCol, row[dateCol], i)}>
                         <span className="text-[10px] text-[#9CA3AF] group-hover:text-[#7C3AED]">
                           {String(row[dateCol] ?? "—").slice(0, 19)}
                         </span>
@@ -362,17 +402,26 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
                     )}
 
                     {extraOrigCols.map(col => (
-                      <Cell key={col} value={String(row[col] ?? "")} onClick={() => openCell(col, row[col])} />
+                      <Cell key={col} value={String(row[col] ?? "")} onClick={() => openCell(col, row[col], i)} />
                     ))}
 
+                    {/* Brand */}
+                    <Cell value={String(row.brand ?? "")} onClick={() => openCell("brand", row.brand, i)} />
+
+                    {/* Sub Brands */}
+                    <Cell value={Array.isArray(row.sub_brands) ? row.sub_brands.join(", ") : String(row.sub_brands ?? "")} onClick={() => openCell("sub_brands", Array.isArray(row.sub_brands) ? row.sub_brands.join(", ") : String(row.sub_brands ?? ""), i)} />
+
+                    {/* Entities */}
+                    <Cell value={Array.isArray(row.entities) ? row.entities.join(", ") : String(row.entities ?? "")} onClick={() => openCell("entities", Array.isArray(row.entities) ? row.entities.join(", ") : String(row.entities ?? ""), i)} />
+
                     {/* Theme */}
-                    <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF]" onClick={() => openCell("theme", row.theme)}>
+                    <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF]" onClick={() => openCell("theme", row.theme, i)}>
                       <span className="text-[11px] font-semibold text-[#374151] truncate max-w-[130px] block">{String(row.theme ?? "—")}</span>
                     </td>
 
                     {/* Sub-themes */}
                     <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF]"
-                      onClick={() => openCell("Sub-themes", [row.sub_theme_1, row.sub_theme_2, row.sub_theme_3].filter(Boolean).join("\n"))}>
+                      onClick={() => openCell("sub_theme_1", [row.sub_theme_1, row.sub_theme_2, row.sub_theme_3].filter(Boolean).join("\n"), i)}>
                       <div className="space-y-0.5 max-w-[140px]">
                         {[row.sub_theme_1, row.sub_theme_2, row.sub_theme_3]
                           .filter(v => Boolean(v) && String(v).trim())
@@ -385,7 +434,7 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
 
                     {/* Sentiment */}
                     <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF]"
-                      onClick={() => openCell("Sentiment", `${String(row.sentiment ?? "")}${row.sentiment_nuance ? "\n\n" + String(row.sentiment_nuance) : ""}`)}>
+                      onClick={() => openCell("sentiment", `${String(row.sentiment ?? "")}${row.sentiment_nuance ? "\n\n" + String(row.sentiment_nuance) : ""}`, i)}>
                       <div className="space-y-0.5">
                         <span className={`inline-block px-1.5 py-0.5 rounded-full text-[9px] font-semibold ${SENT_COLOR[String(row.sentiment)] ?? "bg-gray-100 text-gray-600"}`}>
                           {String(row.sentiment ?? "—")}
@@ -397,14 +446,14 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
                     </td>
 
                     {/* Emotion */}
-                    <Cell value={String(row.emotion ?? "")} onClick={() => openCell("emotion", row.emotion)} />
+                    <Cell value={String(row.emotion ?? "")} onClick={() => openCell("emotion", row.emotion, i)} />
 
                     {/* Driver */}
-                    <Cell value={String(row.driver ?? "")} onClick={() => openCell("driver", row.driver)} />
+                    <Cell value={String(row.driver ?? "")} onClick={() => openCell("driver", row.driver, i)} />
 
                     {/* Severity */}
                     <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF]"
-                      onClick={() => openCell("Severity", `${String(row.severity ?? "?")}/10`)}>
+                      onClick={() => openCell("severity", `${String(row.severity ?? "?")}`, i)}>
                       <div className="flex items-center gap-1.5">
                         <div className="w-14 h-1.5 bg-[#E5E3DC] rounded-full overflow-hidden">
                           <div className={`h-full rounded-full ${
@@ -418,7 +467,7 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
 
                     {/* Confidence */}
                     <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF]"
-                      onClick={() => openCell("Confidence", `${Math.round(Number(row.confidence||0)*100)}%`)}>
+                      onClick={() => openCell("confidence", `${Math.round(Number(row.confidence||0)*100)}`, i)}>
                       <div className="flex items-center gap-1.5">
                         <div className="w-14 h-1.5 bg-[#E5E3DC] rounded-full overflow-hidden">
                           <div className="h-full bg-[#7C3AED] rounded-full"
@@ -430,7 +479,7 @@ export default function WorkbenchTab({ sessionId, rowCount, onGoExport }: Workbe
 
                     {/* Signals */}
                     <td className="px-3 py-2 cursor-pointer hover:bg-[#F0EBFF]"
-                      onClick={() => openCell("signals", row.signals)}>
+                      onClick={() => openCell("signals", row.signals, i)}>
                       <div className="flex flex-wrap gap-1">
                         {String(row.signals ?? "").split(",").map(s => s.trim()).filter(Boolean).slice(0,2).map(t => (
                           <span key={t} className={`text-[9px] px-1.5 py-0.5 rounded-full font-medium ${
